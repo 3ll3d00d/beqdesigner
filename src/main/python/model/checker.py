@@ -146,11 +146,8 @@ class ReleaseNotesDialog(QDialog, Ui_newVersionDialog):
 
     @staticmethod
     def __format(v):
-        download_link = _get_download_link(v['assets'], platform.system())
-        if download_link is not None:
-            download_link = f"Download from [GitHub]({download_link})\n"
-        else:
-            download_link = ''
+        links = [f"[{a['name']}]({a['url']})" for a in v['assets'] if _asset_os(a) == platform.system()]
+        download_link = f"Download from GitHub: {', '.join(links)}\n" if links else ''
         return f"## {v['tag']} - {v['date']}\n{download_link}\n{v['description']}\n"
 
     @staticmethod
@@ -196,11 +193,11 @@ class VersionTableModel(QAbstractTableModel):
             elif index.column() == 1:
                 return QVariant(at_row['date'])
             elif index.column() == 2:
-                return QVariant('Y' if _has_os(at_row['assets'], 'win') is True else 'N')
+                return QVariant('Y' if _has_os(at_row['assets'], 'Windows') else 'N')
             elif index.column() == 3:
-                return QVariant('Y' if _has_os(at_row['assets'], 'osx') else 'N')
+                return QVariant('Y' if _has_os(at_row['assets'], 'Darwin') else 'N')
             elif index.column() == 4:
-                return QVariant('Y' if _has_os(at_row['assets'], 'linux') else 'N')
+                return QVariant('Y' if _has_os(at_row['assets'], 'Linux') else 'N')
             else:
                 return QVariant()
 
@@ -210,29 +207,13 @@ class VersionTableModel(QAbstractTableModel):
         return QVariant()
 
 
-def _get_download_link(assets, os):
-    for a in assets:
-        if os == 'Windows':
-            if a['name'] == 'beqdesigner_small.exe':
-                return a['url']
-        elif os == 'Darwn':
-            if a['name'] == 'beqdesigner.app.zip':
-                return a['url']
-        elif os.lower().startswith('linux'):
-            if not a['name'].endswith('exe') and not a['name'].endswith('app.zip'):
-                return a['url']
-    return None
+def _asset_os(asset):
+    ''' The platform.system() a release's asset is for, by the names create-app.yaml has given them over time. '''
+    name = asset['name']
+    if name.endswith('.exe'):
+        return 'Windows'
+    return 'Darwin' if '.app.zip' in name else 'Linux'
 
 
 def _has_os(assets, os):
-    for a in assets:
-        if os == 'win':
-            if a['name'].endswith('exe'):
-                return True
-        elif os == 'osx':
-            if a['name'].endswith('app.zip'):
-                return True
-        elif os == 'linux':
-            if not a['name'].endswith('exe') and not a['name'].endswith('app.zip'):
-                return True
-    return False
+    return any(_asset_os(a) == os for a in assets)

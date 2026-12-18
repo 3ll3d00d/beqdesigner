@@ -129,3 +129,33 @@ def test_the_dialog_only_announces_a_later_release(qtbot):
     older = _dialog(qtbot, '2.2.0-alpha.37', _release('2.1.5'))
     assert older.message.text() == ''
     assert older.windowTitle() == 'Release Notes'
+
+
+ASSETS = {
+    'Windows': ['beqdesigner_2022Server.exe', 'beqdesigner_2025Server.exe'],
+    'Darwin': ['beqdesigner.app.zip_macos_15.8.2', 'beqdesigner.app.zip_macos_26.6.2'],
+    'Linux': ['beqdesigner_ubuntu_22.04_Jammy.Jellyfish', 'beqdesigner_ubuntu_26.04_Resolute.Raccoon'],
+}
+
+
+@pytest.mark.parametrize('system', list(ASSETS))
+def test_the_notes_link_every_download_for_this_platform_and_no_other(qtbot, monkeypatch, system):
+    monkeypatch.setattr(checker.platform, 'system', lambda: system)
+    dialog = _dialog(qtbot, '2.1.4', _release('2.1.5', assets=sum(ASSETS.values(), [])))
+    html = dialog.releaseNotes.toHtml()
+    for platform, names in ASSETS.items():
+        for name in names:
+            assert (f'https://example.com/{name}' in html) is (platform == system)
+
+
+@pytest.mark.parametrize('names, expected', [
+    (ASSETS['Windows'], ['Y', 'N', 'N']),
+    (ASSETS['Darwin'], ['N', 'Y', 'N']),
+    (['beqdesigner.app.zip'], ['N', 'Y', 'N']),   # as older releases named it
+    (ASSETS['Linux'], ['N', 'N', 'Y']),
+    ([], ['N', 'N', 'N']),
+])
+def test_the_table_says_which_platforms_have_a_download(qtbot, names, expected):
+    dialog = _dialog(qtbot, '2.1.4', _release('2.1.5', assets=names))
+    model = dialog.versionTable.model()
+    assert [model.data(model.index(0, c), checker.Qt.ItemDataRole.DisplayRole) for c in (2, 3, 4)] == expected
