@@ -1,5 +1,6 @@
 import logging
 import platform
+import re
 
 import requests
 from qtpy.QtCore import Signal, QRunnable, QObject, QAbstractTableModel, QModelIndex, Qt, QVariant
@@ -12,6 +13,7 @@ logger = logging.getLogger('checker')
 
 RELEASE_API = 'https://api.github.com/repos/3ll3d00d/beqdesigner/releases'
 ISSUES_API = 'https://api.github.com/repos/3ll3d00d/beqdesigner/issues'
+REQUEST_TIMEOUT_S = 10
 
 
 class VersionSignals(QObject):
@@ -37,15 +39,23 @@ class VersionChecker(QRunnable):
         '''
         try:
             versions = self.__get_versions()
-            if versions[0]['current'] is False or self.__signal_anyway is True:
+            if not versions:
+                logger.info('No release matches the update preferences')
+                if self.__signal_anyway:
+                    self.__signals.on_error.emit('No release matches the update preferences')
+            elif versions[0]['newer'] or self.__signal_anyway:
                 self.__signals.on_old_version.emit(versions, self.__load_issues())
-        except:
+        except requests.RequestException:
             logger.exception('Failed to hit GitHub API')
             self.__signals.on_error.emit(f"Unable to contact Github Release API at: \n\n {RELEASE_API}")
+        except Exception:
+            logger.exception('Failed to process the GitHub releases')
+            self.__signals.on_error.emit('Unable to process the Github releases, see Help > Logs for details')
 
     @staticmethod
     def __load_issues():
-        r = requests.get(ISSUES_API, params={'sort': 'updated', 'state': 'closed', 'per_page': '100'})
+        r = requests.get(ISSUES_API, params={'sort': 'updated', 'state': 'closed', 'per_page': '100'},
+                         timeout=REQUEST_TIMEOUT_S)
         if r.status_code == 200:
             issues = r.json()
             if issues:
@@ -53,17 +63,17 @@ class VersionChecker(QRunnable):
         return {}
 
     def __get_versions(self):
-        r = requests.get(RELEASE_API)
-        if r.status_code == 200:
-            releases = r.json()
-            if releases:
-                return sorted([v for v in [self.__convert(r, self.__version) for r in releases if r['draft'] is False]
-                               if self.__check_beta is True or v['version'].modifier_type is None],
-                              key=lambda v: v['version'],
-                              reverse=True)
-        else:
-            self.__signals.on_error.emit(f"Unable to hit Github Release API at: \n\n {RELEASE_API}")
-        return None
+        ''' Every release the preferences allow, latest first: a run of alphas can fill the first page(s) (#578). '''
+        versions = []
+        url, params = RELEASE_API, {'per_page': '100'}
+        while url:
+            r = requests.get(url, params=params, timeout=REQUEST_TIMEOUT_S)
+            r.raise_for_status()
+            versions.extend(self.__convert(release, self.__version) for release in r.json() if release['draft'] is False)
+            url, params = r.links.get('next', {}).get('url'), None   # the next link carries the params
+        return sorted([v for v in versions if self.__check_beta is True or v['version'].modifier_type is None],
+                      key=lambda v: v['version'],
+                      reverse=True)
 
     @staticmethod
     def __convert(release, current_version):
@@ -75,8 +85,22 @@ class VersionChecker(QRunnable):
             'description': release['body'],
             'date': release['published_at'],
             'assets': [{'name': x['name'], 'url': x['browser_download_url']} for x in release['assets']],
-            'current': release['tag_name'] == current_version
+            'current': release['tag_name'] == current_version,
+            'newer': _is_newer(release['tag_name'], current_version)
         }
+
+
+def _is_newer(tag, current_version):
+    '''
+    Whether the release is later than the running version: someone on an alpha who does not want betas is not behind the
+    last stable release. A build from source is as old as the tag it follows (git describe adds -commits-gsha and/or
+    -dirty); every release is newer than a version that is not a release's at all, e.g. a CI build's commit sha.
+    '''
+    from awesomeversion import AwesomeVersion
+    base = re.sub(r'(-\d+-g[0-9a-f]+)?(-dirty)?$', '', current_version)
+    if not re.match(r'v?\d+\.\d+', base):
+        return True
+    return AwesomeVersion(tag) > AwesomeVersion(base)
 
 
 class ReleaseNotesDialog(QDialog, Ui_newVersionDialog):
@@ -96,7 +120,7 @@ class ReleaseNotesDialog(QDialog, Ui_newVersionDialog):
         self.versionTable.selectionModel().selectionChanged.connect(self.on_version_selected)
         self.versionTable.resizeColumnsToContents()
         self.versionTable.selectRow(0)
-        if self.__versions[0]['current'] is False:
+        if self.__versions[0]['newer']:
             v = self.__versions[0]['version']
             self.message.setText(f"{v} is out, grab it while it is fresh!")
             if v.alpha:
@@ -132,7 +156,6 @@ class ReleaseNotesDialog(QDialog, Ui_newVersionDialog):
     @staticmethod
     def __convert_to_html(text, issues):
         from markdown import markdown
-        import re
 
         def inject_description(m):
             id = m.group(1)
