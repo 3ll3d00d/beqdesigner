@@ -232,12 +232,13 @@ def test_two_thousand_protected_entries_are_checked_well_inside_a_budget(env):
         _entry(env, item, status='accepted')
     _scan(env, *items)
 
-    started = time.perf_counter()
+    # CPU time, not elapsed: a busy CI runner is not a slow check
+    started = time.process_time()
     unchanged = designed_under_other_settings(env.index, env.settings)
-    took = time.perf_counter() - started
-    started = time.perf_counter()
+    took = time.process_time() - started
+    started = time.process_time()
     changed = designed_under_other_settings(env.index, dataclasses.replace(env.settings, designer='another.designer'))
-    took_changed = time.perf_counter() - started
+    took_changed = time.process_time() - started
 
     assert unchanged == [] and len(changed) == 2000
     assert took < 8 and took_changed < 8, (took, took_changed)

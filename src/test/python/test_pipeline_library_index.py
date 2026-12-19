@@ -1094,21 +1094,22 @@ def test_a_5000_item_scan_and_a_rescan_stay_within_a_budget(env):
     for item in items[:50]:
         _entry(env, item)
 
-    started = time.perf_counter()
+    # CPU time, not elapsed: a busy CI runner made the first scan take 13s of wall clock, waiting its turn
+    started = time.process_time()
     result = _scan(env, *items)
-    first = time.perf_counter() - started
-    started = time.perf_counter()
+    first = time.process_time() - started
+    started = time.process_time()
     _scan(env, *items)
-    second = time.perf_counter() - started
+    second = time.process_time() - started
     listed = env.index.titles()
 
     assert result.titles == 5000 and len(listed) == 5000
     assert result.counts['review'] == 50 and result.counts['design'] == 50 and result.counts['extract'] == 4900
     assert first < 6 and second < 6, (first, second)
-    started = time.perf_counter()
+    started = time.process_time()
     env.index.titles(needs='extract')
     env.index.summary()
-    assert time.perf_counter() - started < 3
+    assert time.process_time() - started < 3
 
 
 # --- what run_stages needs of the index (chunk 25) ----------------------------------------------------------------------
