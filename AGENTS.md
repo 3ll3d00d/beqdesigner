@@ -433,3 +433,6 @@ Four gotchas hit writing these, all worth knowing before adding more:
 CI (`.github/workflows/test.yaml`) runs the suite on Linux, macOS and
 Windows and builds the PyInstaller bundle;
 `create-app.yaml` produces release binaries.
+Its *Required checks* job is the one status `main` requires, which dependabot auto-merge waits for: it
+reports on every pull request, and the `changes` job (`.github/scripts/needs_tests.py`) skips the rest when
+no path needs them. A new job there must be added to its `needs` (`test_ci_workflows.py`).
