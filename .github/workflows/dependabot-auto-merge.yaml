@@ -1,5 +1,6 @@
 name: dependabot auto-merge
-on: pull_request_target
+# not pull_request_target: GitHub blocks that event in public repositories by default
+on: pull_request
 
 permissions:
   contents: write
@@ -7,7 +8,7 @@ permissions:
 
 jobs:
   auto-merge:
-    if: github.actor == 'dependabot[bot]'
+    if: github.event.pull_request.user.login == 'dependabot[bot]'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

@@ -13,19 +13,12 @@ on:
       - 'docker/**'
       - '.dockerignore'
       - '.github/workflows/**'
+      - '.github/scripts/**'
+  # no paths here: 'Required checks' must report on every pull request, or the ones that touch none of them could never
+  # merge. The 'changes' job applies the same list instead.
   pull_request:
     branches:
       - '*'
-    paths:
-      - 'src/main/python/**'
-      - 'src/main/web/**'
-      - 'src/test/**'
-      - 'docs/schema/service.openapi.json'
-      - 'uv.lock'
-      - 'pyproject.toml'
-      - 'docker/**'
-      - '.dockerignore'
-      - '.github/workflows/**'
   workflow_dispatch:
     branches:
       - '*'
@@ -33,8 +26,30 @@ defaults:
   run:
     shell: bash
 jobs:
+  changes:
+    name: Does this change need the tests?
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      tests: ${{ steps.paths.outputs.tests }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2   # a pull request's merge commit and its parents
+      - id: paths
+        run: |
+          set -o pipefail
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]
+          then
+            needed="$(git diff --name-only --no-renames HEAD^1 HEAD | python3 .github/scripts/needs_tests.py)"
+          else
+            needed=true
+          fi
+          echo "tests=${needed}" | tee -a "$GITHUB_OUTPUT"
   web:
     name: Web app (typecheck, lint, test, build)
+    needs: [changes]
+    if: needs.changes.outputs.tests == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:
@@ -56,6 +71,8 @@ jobs:
       - run: npm run build
   pipeline_image:
     name: Build and smoke pipeline image
+    needs: [changes]
+    if: needs.changes.outputs.tests == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -84,6 +101,8 @@ jobs:
       - name: Design by reference through the real designer beside the service
         run: python3 docker/smoke.py beqdesigner-pipeline:smoke --designer-image beqforge-designer:smoke
   build:
+    needs: [changes]
+    if: needs.changes.outputs.tests == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30   # a hung test must not hold a runner for hours (GitHub's default is 6)
     strategy:
@@ -182,3 +201,24 @@ jobs:
             dist/beqdesigner*.zip
             dist/beqdesigner_*
           retention-days: 1
+  # one status, whatever the matrix is, for main's branch protection (and so dependabot auto-merge) to require
+  required_checks:
+    name: Required checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    needs: [changes, web, pipeline_image, build]
+    if: always()
+    steps:
+      - name: Check every job succeeded, or was not needed
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          TESTS: ${{ needs.changes.outputs.tests }}
+          RESULTS: ${{ needs.web.result }} ${{ needs.pipeline_image.result }} ${{ needs.build.result }}
+        run: |
+          echo "changes: $CHANGES, tests needed: $TESTS, results: $RESULTS"
+          [[ "$CHANGES" == success ]] || exit 1
+          expected=success
+          if [[ "$TESTS" == false ]]; then expected=skipped; fi
+          for result in $RESULTS; do
+            [[ "$result" == "$expected" ]] || exit 1
+          done
