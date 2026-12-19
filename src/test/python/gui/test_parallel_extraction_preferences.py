@@ -10,12 +10,14 @@ import pytest
 from qtpy.QtCore import QSettings
 from qtpy.QtWidgets import QMessageBox
 
+import ui.beq  # noqa: F401 -- initialise the UI before ExtractAudioDialog imports app
+
 from model.extract import ExtractAudioDialog
 from model.ffmpeg import SIGNAL_COMPLETE, ffmpeg_resampler
 from model.preferences import COMPRESS_FORMAT_NATIVE, EXTRACTION_CPU_CORES, EXTRACTION_MIX_MONO, EXTRACTION_PARALLEL, \
     EXTRACTION_PARALLEL_CHUNKS, EXTRACTION_PARALLEL_WORKERS, Preferences
 from model.preferences_dialog import PreferencesDialog
-from src.test.python.gui.test_parallel_extraction import _media, _run_desktop
+from test_parallel_extraction import _media, _run_desktop
 
 
 PARALLEL_COUNT_KEYS = (EXTRACTION_CPU_CORES, EXTRACTION_PARALLEL_WORKERS, EXTRACTION_PARALLEL_CHUNKS)
@@ -66,6 +68,7 @@ def _dialog_counts(dialog):
 @pytest.mark.parametrize(('physical', 'logical_count', 'expected'), [
     pytest.param(12, 24, (12, 10, 20), id='uses-physical-cores'),
     pytest.param(2, 4, (2, 1, 2), id='at-least-one-worker'),
+    pytest.param(64, 128, (64, 32, 64), id='caps-workers'),
     pytest.param(None, 24, (8, 6, 12), id='unknown-physical-count'),
     pytest.param(0, 24, (8, 6, 12), id='invalid-physical-count'),
     pytest.param(25, 24, (8, 6, 12), id='inconsistent-counts'),
@@ -74,6 +77,7 @@ def test_fresh_parallel_defaults_use_physical_cores(settings_dialogs, monkeypatc
     monkeypatch.setattr(psutil, 'cpu_count', lambda *, logical: logical_count if logical else physical)
     settings, preferences, dialog = settings_dialogs()
     assert _dialog_counts(dialog) == expected
+    assert (dialog.parallelWorkers.maximum(), dialog.parallelChunks.maximum()) == (32, 128)
     assert tuple(preferences.get(key) for key in PARALLEL_COUNT_KEYS) == expected
     assert not any(settings.contains(key) for key in PARALLEL_COUNT_KEYS)
     assert not dialog.parallelExtraction.isChecked()
@@ -92,7 +96,7 @@ def test_fresh_parallel_defaults_on_this_machine(settings_dialogs):
     except (OSError, RuntimeError, ValueError):
         physical = logical = None
     expected_cores = physical if physical and (logical is None or physical <= logical) else 8
-    expected_workers = max(1, expected_cores - 2)
+    expected_workers = min(32, max(1, expected_cores - 2))
     _, _, dialog = settings_dialogs()
     assert _dialog_counts(dialog) == (expected_cores, expected_workers, expected_workers * 2)
     print(f'  Detected {physical} physical cores and {logical} logical CPUs. '

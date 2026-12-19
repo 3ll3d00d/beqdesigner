@@ -59,9 +59,9 @@ class AudioExtractor(QRunnable):
         if self.__cancel is True:
             self.__signals.on_progress.emit(SIGNAL_CANCELLED, 'Cancelled')
         else:
-            self.__start_socket_server()
             start = time.time()
             try:
+                self.__start_socket_server()
                 logger.info("Starting ffmpeg command")
                 out, err = self.__executor.run_sync(start_progress_bridge=False,
                                                     parallel_progress=self.handle_progress_event)
@@ -86,6 +86,9 @@ class AudioExtractor(QRunnable):
                 logger.error(f"FAILED to execute ffmpeg command in {elapsed}s, {e.filename} not found")
                 result = f"Command FAILED in {elapsed}s" + os.linesep + os.linesep + describe_missing_binary(e)
                 self.__signals.on_progress.emit(SIGNAL_ERROR, result)
+            except Exception as e:
+                logger.exception('Unexpected audio extraction error')
+                self.__signals.on_progress.emit(SIGNAL_ERROR, f'Audio extraction failed: {type(e).__name__}: {e}')
             finally:
                 self.__stop_socket_server()
 

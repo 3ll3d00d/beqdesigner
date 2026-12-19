@@ -22,8 +22,9 @@ from model.iir import Passthrough, FilterType, ComplexHighPass, ComplexLowPass
 from model.bdmv import first_clip, is_aacs_encrypted
 from model.execution_events import emit_execution_event
 from model.parallel_extract import CHUNKS, MIN_CHUNK_SECONDS, WORKERS, ParallelExtractionCancelled, \
-    ParallelExtractionError, extract_parallel
-from model.preferences import COMPRESS_FORMAT_NATIVE, COMPRESS_FORMAT_FLAC, COMPRESS_FORMAT_EAC3, COMPRESS_FORMAT_AC3
+    extract_parallel
+from model.preferences import COMPRESS_FORMAT_NATIVE, COMPRESS_FORMAT_FLAC, COMPRESS_FORMAT_EAC3, COMPRESS_FORMAT_AC3, \
+    MAX_EXTRACTION_WORKERS, MAX_EXTRACTION_CHUNKS
 
 logger = logging.getLogger('progress')
 
@@ -976,7 +977,8 @@ class Executor:
             QThreadPool.globalInstance().start(self.__extractor)
 
     def __parallel_duration(self):
-        if (not 2 <= self.__parallel_workers <= self.__parallel_chunks
+        if (not 2 <= self.__parallel_workers <= MAX_EXTRACTION_WORKERS
+                or not self.__parallel_workers <= self.__parallel_chunks <= MAX_EXTRACTION_CHUNKS
                 or self.__is_remux or self.__input_options or self.__duration_override_s is not None
                 or not (0 <= self.__selected_audio_stream_idx < len(self.__audio_stream_data))
                 or self.__selected_video_stream_idx != -1 or self.start_time_ms or self.end_time_ms
@@ -1040,11 +1042,13 @@ class Executor:
                                                     lambda: self.__cancel, progress, workers=self.__parallel_workers,
                                                     chunks=self.__parallel_chunks,
                                                     audio_stream_index=self.__selected_audio_stream_idx)
-                    except (ParallelExtractionError, OSError) as error:
+                    except ParallelExtractionCancelled:
+                        raise
+                    except Exception as error:
                         if self.__cancel:
                             raise ParallelExtractionCancelled() from error
                         reason = f'Using serial extraction after parallel attempt: {error}'
-                        logger.info(reason)
+                        logger.warning(reason, exc_info=True)
                         emit_execution_event('parallel_extraction_fallback', message=reason)
                         serial_note = (reason + '\n').encode('utf-8')
                     else:

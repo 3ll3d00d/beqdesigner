@@ -2,6 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
+from threading import Event
 import os
 import shutil
 import struct
@@ -146,6 +147,10 @@ def extract_parallel(source, output, mix, duration_s, cancelled, progress=None, 
         raise ParallelExtractionError('Insufficient free space for parallel scratch audio')
     with tempfile.TemporaryDirectory(prefix='.beq-extract-', dir=target.parent) as scratch:
         scratch = Path(scratch)
+        stop_decoding = Event()
+
+        def decoding_cancelled():
+            return stop_decoding.is_set() or cancelled()
 
         def decode(index, seek, suffix=''):
             path = scratch / f'chunk-{index}{suffix}.wav'
@@ -157,10 +162,11 @@ def extract_parallel(source, output, mix, duration_s, cancelled, progress=None, 
                 args += ['-t', str((starts[index + 1] + 2 * RATE - seek) // RATE)]
             args += ['-filter_complex', f'[0:a:{audio_stream_index}]pan=mono|c0={mix}[s0]', '-map', '[s0]',
                      '-map_metadata', '-1', '-map_chapters', '-1', '-c:a', 'pcm_s32le', str(path)]
-            _ffmpeg(args, cancelled)
+            _ffmpeg(args, decoding_cancelled)
             return Segment(path)
 
-        with ThreadPoolExecutor(max_workers=workers) as pool:
+        pool = ThreadPoolExecutor(max_workers=workers)
+        try:
             futures = {pool.submit(decode, i, seek): i for i, seek in enumerate(seeks)}
             segments = [None] * chunks
             for count, future in enumerate(as_completed(futures), 1):
@@ -175,10 +181,14 @@ def extract_parallel(source, output, mix, duration_s, cancelled, progress=None, 
                 if requested - segment.samples <= RATE // 10:
                     previous = seeks[i]
                 elif previous < seeks[i]:
-                    retries[i] = (previous, pool.submit(decode, i, previous, '-retry'))
-            for i, (seek, future) in retries.items():
+                    retries[pool.submit(decode, i, previous, '-retry')] = (i, previous)
+            for future in as_completed(retries):
+                i, seek = retries[future]
                 segments[i] = future.result()
                 seeks[i] = seek
+        finally:
+            stop_decoding.set()
+            pool.shutdown(cancel_futures=True)
 
         joined = scratch / 'joined.wav'
         origin = 0

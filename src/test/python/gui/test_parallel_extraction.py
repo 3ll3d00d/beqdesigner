@@ -110,20 +110,25 @@ def test_desktop_mixed_tracks_match_serial(qtbot, tmp_path, audio_index, codec, 
 
 
 @pytest.mark.requires_ffmpeg
-def test_desktop_falls_back_when_parallel_cannot_align(qtbot, tmp_path, monkeypatch):
+@pytest.mark.parametrize(('target', 'error'), [
+    pytest.param('model.parallel_extract._align', ParallelExtractionError('injected unsafe overlap'), id='overlap'),
+    pytest.param('model.ffmpeg.extract_parallel', RuntimeError('injected thread startup failure'), id='thread-start'),
+    pytest.param('model.ffmpeg.extract_parallel', MemoryError('injected allocation failure'), id='allocation'),
+])
+def test_desktop_falls_back_when_parallel_fails(qtbot, tmp_path, monkeypatch, target, error):
     source = _media('BEQ_X_DTS')
     if ffmpeg_resampler() != 'soxr':
         pytest.skip('Parallel extraction requires SoXR')
 
-    def reject_overlap(*args):
-        raise ParallelExtractionError('injected unsafe overlap')
+    def fail(*args, **kwargs):
+        raise error
 
-    monkeypatch.setattr('model.parallel_extract._align', reject_overlap)
-    print('  Injecting an unsafe overlap to verify serial recovery', flush=True)
+    monkeypatch.setattr(target, fail)
+    print(f'  Verifying serial recovery after {error}', flush=True)
     trial = _executor(source, tmp_path / 'trial', True)
     kind, details = _run_desktop(qtbot, trial)
     assert kind == SIGNAL_COMPLETE, details
-    assert 'Using serial extraction after parallel attempt: injected unsafe overlap' in details
+    assert f'Using serial extraction after parallel attempt: {error}' in details
     print('  Generating serial PCM reference for the recovered output', flush=True)
     serial = _executor(source, tmp_path / 'serial', False)
     serial.run_sync()

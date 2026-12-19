@@ -18,7 +18,7 @@ uv run --locked python src/main/python/app.py
 
 ### How automatic core detection appears
 
-On fresh settings, BEQDesigner prefills **Physical CPU cores** with the detected physical core count. It suggests `max(1, cores - 2)` workers and twice as many chunks. If detection is unavailable or inconsistent, the fallback is **8 cores / 6 workers / 12 chunks**. On the development machine, 12 physical cores give **10 workers / 20 chunks**, the configuration used for validation. The suggested counts can be used as-is.
+On fresh settings, BEQDesigner prefills **Physical CPU cores** with the detected physical core count. It suggests `max(1, cores - 2)` workers, capped at 32, and twice as many chunks. The manual limits are 32 workers and 128 chunks. If detection is unavailable or inconsistent, the fallback is **8 cores / 6 workers / 12 chunks**. On the development machine, 12 physical cores give **10 workers / 20 chunks**, the configuration used for validation. The suggested counts can be used as-is.
 
 After saving Preferences, the saved values appear when you reopen the dialog. Use the [physical-core defaults test](#physical-core-defaults) to check detection with fresh settings while keeping your current preferences. One worker selects serial extraction.
 
@@ -34,7 +34,7 @@ The [parallel extractor](src/main/python/model/parallel_extract.py) uses the sel
 
 During assembly the extractor requires an exact, unambiguous overlap match and checks coverage of each assigned interval. It writes the resulting spans in source order. One continuous SoXR pass produces the final 1 kHz WAV. Resampling each chunk independently was rejected because fractional timing offsets changed the output.
 
-An unverified join, insufficient coverage or scratch-space failure returns control to the existing serial command. Scratch files are kept in a temporary directory next to the destination. The final candidate replaces the destination only after successful assembly and resampling. Cancelling an in-flight parallel attempt stops its FFmpeg jobs and removes scratch files while preserving any previous destination.
+If a decode fails, the extractor cancels queued jobs, stops active FFmpeg processes and removes scratch files before starting serial extraction. An unverified join, insufficient coverage or scratch-space failure also falls back to serial. Scratch files are kept in a temporary directory next to the destination. The final candidate replaces the destination only after successful assembly and resampling. User cancellation stops extraction and preserves any previous destination.
 
 ### Why the codec gate matters
 

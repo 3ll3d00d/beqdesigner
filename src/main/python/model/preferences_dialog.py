@@ -22,7 +22,8 @@ from model.preferences import (
     EXTRACTION_CPU_CORES, EXTRACTION_PARALLEL, EXTRACTION_PARALLEL_CHUNKS, EXTRACTION_PARALLEL_WORKERS,
     FILTERS_DEFAULT_FREQ, FILTERS_DEFAULT_HS_FREQ, FILTERS_DEFAULT_HS_Q, FILTERS_DEFAULT_PEAK_FREQ,
     FILTERS_DEFAULT_PEAK_Q, FILTERS_DEFAULT_Q, GRAPH_EXPAND_Y, GRAPH_X_AXIS_SCALE, GRAPH_X_MAX, GRAPH_X_MIN,
-    MAX_EXTRACTION_CPU_CORES, MINIDSP_RS_OPTIONS, STYLE_IMAGE_FORMAT_DEFAULT, STYLE_MATPLOTLIB_THEME,
+    MAX_EXTRACTION_CHUNKS, MAX_EXTRACTION_CPU_CORES, MAX_EXTRACTION_WORKERS, MINIDSP_RS_OPTIONS,
+    STYLE_IMAGE_FORMAT_DEFAULT, STYLE_MATPLOTLIB_THEME,
     SYSTEM_CHECK_FOR_BETA_UPDATES, SYSTEM_CHECK_FOR_UPDATES, WINDOWS, _unregister_configured_designers,
     register_configured_designers, suggest_parallel_workers)
 from pipeline.designer.registry import registered_designers
@@ -104,12 +105,11 @@ class PreferencesDialog(QDialog, Ui_preferencesDialog):
         self.parallelCpuCores = QSpinBox(self.extractionPage)
         self.parallelWorkers = QSpinBox(self.extractionPage)
         self.parallelChunks = QSpinBox(self.extractionPage)
-        for label, field, key in (
-            ('Physical CPU cores', self.parallelCpuCores, EXTRACTION_CPU_CORES),
-            ('Parallel workers', self.parallelWorkers, EXTRACTION_PARALLEL_WORKERS),
-            ('Total chunks', self.parallelChunks, EXTRACTION_PARALLEL_CHUNKS),
+        for label, field, key, maximum in (
+            ('Physical CPU cores', self.parallelCpuCores, EXTRACTION_CPU_CORES, MAX_EXTRACTION_CPU_CORES),
+            ('Parallel workers', self.parallelWorkers, EXTRACTION_PARALLEL_WORKERS, MAX_EXTRACTION_WORKERS),
+            ('Total chunks', self.parallelChunks, EXTRACTION_PARALLEL_CHUNKS, MAX_EXTRACTION_CHUNKS),
         ):
-            maximum = MAX_EXTRACTION_CPU_CORES if key == EXTRACTION_CPU_CORES else 2**31 - 1
             field.setRange(1, maximum)
             field.setValue(self.__preferences.get(key))
             row = self.extractPane.rowCount()

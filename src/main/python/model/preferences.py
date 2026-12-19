@@ -73,6 +73,8 @@ EXTRACTION_CPU_CORES = 'extraction/cpu_cores'
 EXTRACTION_PARALLEL_WORKERS = 'extraction/parallel_workers'
 EXTRACTION_PARALLEL_CHUNKS = 'extraction/parallel_chunks'
 MAX_EXTRACTION_CPU_CORES = (2**31 - 1) // 2
+MAX_EXTRACTION_WORKERS = 32
+MAX_EXTRACTION_CHUNKS = 128
 EXTRACTION_INCLUDE_ORIGINAL = 'extraction/include_original'
 EXTRACTION_INCLUDE_SUBTITLES = 'extraction/include_subtitles'
 EXTRACTION_COMPRESS = 'extraction/compress'
@@ -456,7 +458,7 @@ singleton = None
 
 
 def suggest_parallel_workers(cores):
-    return max(1, cores - 2)
+    return min(MAX_EXTRACTION_WORKERS, max(1, cores - 2))
 
 
 def _default_physical_cores():
@@ -532,7 +534,7 @@ class Preferences:
                 return _default_physical_cores()
             if key == EXTRACTION_PARALLEL_WORKERS:
                 return suggest_parallel_workers(self.get(EXTRACTION_CPU_CORES))
-            return 2 * self.get(EXTRACTION_PARALLEL_WORKERS)
+            return min(MAX_EXTRACTION_CHUNKS, 2 * self.get(EXTRACTION_PARALLEL_WORKERS))
         value_type = TYPES.get(key, None)
         if value_type is not None:
             return self.__settings.value(key, defaultValue=default_value, type=value_type)
