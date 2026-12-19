@@ -37,6 +37,7 @@ def test_executor_reports_command_and_response(monkeypatch):
     executor = Executor.__new__(Executor)
     executor._Executor__ffmpeg_cmd = Command()
     executor._Executor__is_remux = False
+    executor._Executor__parallel_extraction = False
     executor._Executor__progress_handler = None
     executor._Executor__progress_port = 12001
     seen = []
@@ -58,6 +59,7 @@ def test_executor_reports_command_preparation_failure(failure):
     executor = Executor.__new__(Executor)
     executor._Executor__ffmpeg_cmd = Command()
     executor._Executor__is_remux = False
+    executor._Executor__parallel_extraction = False
     executor._Executor__progress_handler = None
     executor._Executor__progress_port = 12001
     seen = []
