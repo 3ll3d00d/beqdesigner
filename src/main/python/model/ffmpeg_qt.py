@@ -12,6 +12,7 @@ from qtpy.QtWidgets import QDialog, QTreeWidget, QTreeWidgetItem
 
 from model.ffmpeg import FfmpegProgressBridge, SIGNAL_CANCELLED, SIGNAL_COMPLETE, SIGNAL_CONNECTED, SIGNAL_ERROR, \
     describe_missing_binary, logger
+from model.parallel_extract import ParallelExtractionCancelled
 from ui.ffmpeg import Ui_ffmpegReportDialog
 
 
@@ -62,13 +63,16 @@ class AudioExtractor(QRunnable):
             start = time.time()
             try:
                 logger.info("Starting ffmpeg command")
-                out, err = self.__executor.run_sync(start_progress_bridge=False)
+                out, err = self.__executor.run_sync(start_progress_bridge=False,
+                                                    parallel_progress=self.handle_progress_event)
                 end = time.time()
                 elapsed = round(end - start, 3)
                 logger.info(f"Executed ffmpeg command in {elapsed}s")
                 result = f"Command completed normally in {elapsed}s" + os.linesep + os.linesep
                 result = self.__append_out_err(err, out, result)
                 self.__signals.on_progress.emit(SIGNAL_COMPLETE, result)
+            except ParallelExtractionCancelled:
+                self.__signals.on_progress.emit(SIGNAL_CANCELLED, 'Cancelled')
             except ffmpeg.Error as e:
                 end = time.time()
                 elapsed = round(end - start, 3)

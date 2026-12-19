@@ -14,14 +14,14 @@ from qtpy.QtWidgets import QDialog, QFileDialog, QStatusBar, QDialogButtonBox, Q
     QTableWidget, QTableWidgetItem, QAbstractItemView, QHeaderView
 
 from model.bdmv import is_bdmv_root, list_playlists, resolve_title
-from model.ffmpeg import Executor, SIGNAL_CONNECTED, SIGNAL_ERROR, SIGNAL_COMPLETE, parse_audio_stream, \
+from model.ffmpeg import Executor, SIGNAL_CANCELLED, SIGNAL_CONNECTED, SIGNAL_ERROR, SIGNAL_COMPLETE, parse_audio_stream, \
     get_channel_name, parse_video_stream
 from model.ffmpeg_qt import ViewProbeDialog
 from model.preferences import EXTRACTION_OUTPUT_DIR, EXTRACTION_NOTIFICATION_SOUND, ANALYSIS_TARGET_FS, \
     EXTRACTION_MIX_MONO, EXTRACTION_DECIMATE, EXTRACTION_INCLUDE_ORIGINAL, EXTRACTION_INCLUDE_SUBTITLES, \
     EXTRACTION_COMPRESS, COMPRESS_FORMAT_OPTIONS, COMPRESS_FORMAT_FLAC, COMPRESS_FORMAT_NATIVE, COMPRESS_FORMAT_EAC3, \
     BASS_MANAGEMENT_LPF_FS, BASS_MANAGEMENT_LPF_POSITION, COMPRESS_FORMAT_AC3, EXTRACTION_GEOMETRY, DESIGNER_DEFAULT, \
-    DESIGNER_QUEUE_DIR, Preferences
+    DESIGNER_QUEUE_DIR, EXTRACTION_PARALLEL, EXTRACTION_PARALLEL_WORKERS, EXTRACTION_PARALLEL_CHUNKS, Preferences
 from model.signal import AutoWavLoader
 from ui.edit_mapping import Ui_editMappingDialog
 from ui.extract import Ui_extractAudioDialog
@@ -303,7 +303,10 @@ class ExtractAudioDialog(QDialog, Ui_extractAudioDialog):
                                    decimate_fs=self.__preferences.get(ANALYSIS_TARGET_FS),
                                    bm_fs=self.__preferences.get(BASS_MANAGEMENT_LPF_FS),
                                    display_name=display_name,
-                                   duration_override_s=duration_override_s)
+                                   duration_override_s=duration_override_s,
+                                   parallel_extraction=self.__preferences.get(EXTRACTION_PARALLEL),
+                                   parallel_workers=self.__preferences.get(EXTRACTION_PARALLEL_WORKERS),
+                                   parallel_chunks=self.__preferences.get(EXTRACTION_PARALLEL_CHUNKS))
         self.__executor.progress_handler = self.__handle_ffmpeg_process
         from app import wait_cursor
         try:
@@ -589,6 +592,8 @@ class ExtractAudioDialog(QDialog, Ui_extractAudioDialog):
         if self.__sound is not None and not self.__sound.isFinished():
             self.__sound.stop()
             self.__sound = None
+        if self.__executor is not None:
+            self.__executor.cancel()
         QDialog.reject(self)
 
     def accept(self):
@@ -669,6 +674,9 @@ class ExtractAudioDialog(QDialog, Ui_extractAudioDialog):
             self.__extract_complete(value, False)
         elif key == SIGNAL_COMPLETE:
             self.__extract_complete(value, True)
+        elif key == SIGNAL_CANCELLED:
+            self.statusBar.showMessage('Extraction cancelled', 5000)
+            self.buttonBox.button(QDialogButtonBox.StandardButton.Ok).setEnabled(True)
 
     def __extract_started(self):
         '''

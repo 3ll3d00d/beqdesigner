@@ -44,6 +44,14 @@ Click extract to execute that command, the progress bar will update as the extra
 
 Alternatively if the file is on a local SSD and you write back to that SSD, processing should be pretty quick.
 
+#### Experimental parallel extraction
+
+Enable **Experimental parallel audio extraction** under **Preferences → Extraction**. With fresh settings, BEQDesigner detects the number of physical CPU cores and sets the worker count to the greater of 1 and the core count minus 2. The total chunk count is twice the worker count. If detection is unavailable or inconsistent, the starting values are 8 cores, 6 workers and 12 chunks. Changing the core count updates both fields, and you can edit either count afterward. Saved values take precedence over detection. The option starts off disabled. One worker uses serial extraction.
+
+The fast path applies to any eligible selected audio track in MKV or MKA. Extract the full 48 kHz TrueHD or DTS-HD MA track, mixed to mono and decimated with SoXR to 1 kHz in native WAV format. AC-3, E-AC-3, trimmed tracks, video output and other unsupported settings use the existing serial command. If the parallel attempt cannot verify the joins or needs more scratch space than is available, extraction continues with the serial command.
+
+Parallel extraction creates temporary PCM files next to the destination and removes them when the attempt ends. The extraction output panel reports whether the parallel attempt completed or the serial command ran.
+
 ### Designing Filters
 
 If at least one designer has been added in [Preferences > Designers](./preferences.md#designers), the dialog also has a *Design filters?* checkbox, a drop-down to choose the designer and a *Queue Directory*. Tick it to have a designer propose filters for the file as soon as it has been extracted:
