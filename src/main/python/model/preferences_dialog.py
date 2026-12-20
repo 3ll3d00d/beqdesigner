@@ -10,8 +10,8 @@ from typing import Optional, Callable
 
 import matplotlib.style as style
 import qtawesome as qta
-from qtpy.QtWidgets import QDialog, QFileDialog, QFrame, QMessageBox, QDialogButtonBox, QLineEdit, QScrollArea, \
-    QTableWidgetItem
+from qtpy.QtWidgets import QCheckBox, QDialog, QFileDialog, QFrame, QLabel, QMessageBox, QDialogButtonBox, \
+    QLineEdit, QScrollArea, QSpinBox, QTableWidgetItem
 
 from model.preferences import (
     ANALYSIS_AVG_WINDOW, ANALYSIS_PEAK_WINDOW, ANALYSIS_RESOLUTION, ANALYSIS_TARGET_FS, ANALYSIS_WINDOW_DEFAULT,
@@ -19,10 +19,13 @@ from model.preferences import (
     DESIGNER_DEFAULT, DESIGNER_HTTP_ENDPOINTS, DESIGNER_QUEUE_DIR, DISPLAY_LINE_STYLE, DISPLAY_SMOOTH_GRAPHS,
     DISPLAY_SMOOTH_PRECALC, EXTRACTION_COMPRESS, EXTRACTION_DECIMATE, EXTRACTION_INCLUDE_ORIGINAL,
     EXTRACTION_INCLUDE_SUBTITLES, EXTRACTION_MIX_MONO, EXTRACTION_NOTIFICATION_SOUND, EXTRACTION_OUTPUT_DIR,
+    EXTRACTION_CPU_CORES, EXTRACTION_PARALLEL, EXTRACTION_PARALLEL_CHUNKS, EXTRACTION_PARALLEL_WORKERS,
     FILTERS_DEFAULT_FREQ, FILTERS_DEFAULT_HS_FREQ, FILTERS_DEFAULT_HS_Q, FILTERS_DEFAULT_PEAK_FREQ,
     FILTERS_DEFAULT_PEAK_Q, FILTERS_DEFAULT_Q, GRAPH_EXPAND_Y, GRAPH_X_AXIS_SCALE, GRAPH_X_MAX, GRAPH_X_MIN,
-    MINIDSP_RS_OPTIONS, STYLE_IMAGE_FORMAT_DEFAULT, STYLE_MATPLOTLIB_THEME, SYSTEM_CHECK_FOR_BETA_UPDATES,
-    SYSTEM_CHECK_FOR_UPDATES, WINDOWS, _unregister_configured_designers, register_configured_designers)
+    MAX_EXTRACTION_CHUNKS, MAX_EXTRACTION_CPU_CORES, MAX_EXTRACTION_WORKERS, MINIDSP_RS_OPTIONS,
+    STYLE_IMAGE_FORMAT_DEFAULT, STYLE_MATPLOTLIB_THEME,
+    SYSTEM_CHECK_FOR_BETA_UPDATES, SYSTEM_CHECK_FOR_UPDATES, WINDOWS, _unregister_configured_designers,
+    register_configured_designers, suggest_parallel_workers)
 from pipeline.designer.registry import registered_designers
 from ui.preferences import Ui_preferencesDialog
 
@@ -31,6 +34,11 @@ class PreferencesDialog(QDialog, Ui_preferencesDialog):
     '''
     Allows user to set some basic preferences.
     '''
+
+    def __suggest_parallel_counts(self, cores):
+        workers = suggest_parallel_workers(cores)
+        self.parallelWorkers.setValue(workers)
+        self.parallelChunks.setValue(2 * workers)
 
     def __init__(self, preferences, style_root, main_chart_limits, parent=None):
         super(PreferencesDialog, self).__init__(parent)
@@ -89,6 +97,29 @@ class PreferencesDialog(QDialog, Ui_preferencesDialog):
 
         self.monoMix.setChecked(self.__preferences.get(EXTRACTION_MIX_MONO))
         self.decimate.setChecked(self.__preferences.get(EXTRACTION_DECIMATE))
+        self.parallelExtraction = QCheckBox('Experimental parallel audio extraction', self.extractionPage)
+        self.parallelExtraction.setToolTip(
+            'Try parallel processing for eligible full-length TrueHD or DTS-HD MA extractions to 1 kHz mono WAV.')
+        self.parallelExtraction.setChecked(self.__preferences.get(EXTRACTION_PARALLEL))
+        self.extractPane.addWidget(self.parallelExtraction, self.extractPane.rowCount(), 0, 1, 3)
+        self.parallelCpuCores = QSpinBox(self.extractionPage)
+        self.parallelWorkers = QSpinBox(self.extractionPage)
+        self.parallelChunks = QSpinBox(self.extractionPage)
+        for label, field, key, maximum in (
+            ('Physical CPU cores', self.parallelCpuCores, EXTRACTION_CPU_CORES, MAX_EXTRACTION_CPU_CORES),
+            ('Parallel workers', self.parallelWorkers, EXTRACTION_PARALLEL_WORKERS, MAX_EXTRACTION_WORKERS),
+            ('Total chunks', self.parallelChunks, EXTRACTION_PARALLEL_CHUNKS, MAX_EXTRACTION_CHUNKS),
+        ):
+            field.setRange(1, maximum)
+            field.setValue(self.__preferences.get(key))
+            row = self.extractPane.rowCount()
+            caption = QLabel(label, self.extractionPage)
+            caption.setBuddy(field)
+            self.extractPane.addWidget(caption, row, 0)
+            self.extractPane.addWidget(field, row, 1)
+        self.parallelChunks.setMinimum(self.parallelWorkers.value())
+        self.parallelWorkers.valueChanged.connect(self.parallelChunks.setMinimum)
+        self.parallelCpuCores.valueChanged.connect(self.__suggest_parallel_counts)
         self.includeOriginal.setChecked(self.__preferences.get(EXTRACTION_INCLUDE_ORIGINAL))
         self.includeSubtitles.setChecked(self.__preferences.get(EXTRACTION_INCLUDE_SUBTITLES))
         self.compress.setChecked(self.__preferences.get(EXTRACTION_COMPRESS))
@@ -261,6 +292,10 @@ class PreferencesDialog(QDialog, Ui_preferencesDialog):
         self.__preferences.set(DISPLAY_SMOOTH_GRAPHS, self.smoothGraphs.isChecked())
         self.__preferences.set(EXTRACTION_MIX_MONO, self.monoMix.isChecked())
         self.__preferences.set(EXTRACTION_DECIMATE, self.decimate.isChecked())
+        self.__preferences.set(EXTRACTION_PARALLEL, self.parallelExtraction.isChecked())
+        self.__preferences.set(EXTRACTION_CPU_CORES, self.parallelCpuCores.value())
+        self.__preferences.set(EXTRACTION_PARALLEL_WORKERS, self.parallelWorkers.value())
+        self.__preferences.set(EXTRACTION_PARALLEL_CHUNKS, self.parallelChunks.value())
         self.__preferences.set(EXTRACTION_INCLUDE_ORIGINAL, self.includeOriginal.isChecked())
         self.__preferences.set(EXTRACTION_INCLUDE_SUBTITLES, self.includeSubtitles.isChecked())
         self.__preferences.set(EXTRACTION_COMPRESS, self.compress.isChecked())

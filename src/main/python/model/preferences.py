@@ -68,6 +68,13 @@ EXTRACTION_NOTIFICATION_SOUND = 'extraction/notification_sound'
 EXTRACTION_BATCH_FILTER = 'extraction/batch_filter'
 EXTRACTION_MIX_MONO = 'extraction/mix_to_mono'
 EXTRACTION_DECIMATE = 'extraction/decimate'
+EXTRACTION_PARALLEL = 'extraction/parallel'
+EXTRACTION_CPU_CORES = 'extraction/cpu_cores'
+EXTRACTION_PARALLEL_WORKERS = 'extraction/parallel_workers'
+EXTRACTION_PARALLEL_CHUNKS = 'extraction/parallel_chunks'
+MAX_EXTRACTION_CPU_CORES = (2**31 - 1) // 2
+MAX_EXTRACTION_WORKERS = 32
+MAX_EXTRACTION_CHUNKS = 128
 EXTRACTION_INCLUDE_ORIGINAL = 'extraction/include_original'
 EXTRACTION_INCLUDE_SUBTITLES = 'extraction/include_subtitles'
 EXTRACTION_COMPRESS = 'extraction/compress'
@@ -308,6 +315,11 @@ DEFAULT_PREFS = {
     EXTRACTION_COMPRESS: False,
     EXTRACTION_COMPRESS_FORMAT: COMPRESS_FORMAT_NATIVE,
     EXTRACTION_DECIMATE: False,
+    EXTRACTION_PARALLEL: False,
+    # Fallback if the system does not report a reliable physical core count.
+    EXTRACTION_CPU_CORES: 8,
+    EXTRACTION_PARALLEL_WORKERS: 6,
+    EXTRACTION_PARALLEL_CHUNKS: 12,
     EXTRACTION_INCLUDE_ORIGINAL: False,
     EXTRACTION_INCLUDE_SUBTITLES: False,
     FILTERS_DEFAULT_FREQ: 20.0,
@@ -388,6 +400,10 @@ TYPES = {
     EXTRACTION_MIX_MONO: bool,
     EXTRACTION_COMPRESS: bool,
     EXTRACTION_DECIMATE: bool,
+    EXTRACTION_PARALLEL: bool,
+    EXTRACTION_CPU_CORES: int,
+    EXTRACTION_PARALLEL_WORKERS: int,
+    EXTRACTION_PARALLEL_CHUNKS: int,
     EXTRACTION_INCLUDE_ORIGINAL: bool,
     EXTRACTION_INCLUDE_SUBTITLES: bool,
     FILTERS_DEFAULT_FREQ: int,
@@ -439,6 +455,24 @@ MEDIAN_SPECLAB_COLOURS = [(0.0, 0.0, x) for x in COLOUR_INTERVALS[::-1]]
 FILTER_COLOURS = [(0.0, x, x) for x in COLOUR_INTERVALS[::-1]]
 
 singleton = None
+
+
+def suggest_parallel_workers(cores):
+    return min(MAX_EXTRACTION_WORKERS, max(1, cores - 2))
+
+
+def _default_physical_cores():
+    fallback = DEFAULT_PREFS[EXTRACTION_CPU_CORES]
+    try:
+        from psutil import cpu_count
+        physical = cpu_count(logical=False)
+        if type(physical) is int and 1 <= physical <= MAX_EXTRACTION_CPU_CORES:
+            logical = cpu_count(logical=True)
+            if logical is None or (type(logical) is int and physical <= logical):
+                return physical
+    except (ImportError, OSError, RuntimeError, ValueError):
+        pass
+    return fallback
 
 
 def get_avg_colour(idx):
@@ -493,6 +527,14 @@ class Preferences:
         :return: the value.
         '''
         default_value = DEFAULT_PREFS.get(key, None) if default_if_unset is True else None
+        if (default_if_unset is True
+                and key in (EXTRACTION_CPU_CORES, EXTRACTION_PARALLEL_WORKERS, EXTRACTION_PARALLEL_CHUNKS)
+                and not self.__settings.contains(key)):
+            if key == EXTRACTION_CPU_CORES:
+                return _default_physical_cores()
+            if key == EXTRACTION_PARALLEL_WORKERS:
+                return suggest_parallel_workers(self.get(EXTRACTION_CPU_CORES))
+            return min(MAX_EXTRACTION_CHUNKS, 2 * self.get(EXTRACTION_PARALLEL_WORKERS))
         value_type = TYPES.get(key, None)
         if value_type is not None:
             return self.__settings.value(key, defaultValue=default_value, type=value_type)

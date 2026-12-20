@@ -21,7 +21,10 @@ import ffmpeg
 from model.iir import Passthrough, FilterType, ComplexHighPass, ComplexLowPass
 from model.bdmv import first_clip, is_aacs_encrypted
 from model.execution_events import emit_execution_event
-from model.preferences import COMPRESS_FORMAT_NATIVE, COMPRESS_FORMAT_FLAC, COMPRESS_FORMAT_EAC3, COMPRESS_FORMAT_AC3
+from model.parallel_extract import CHUNKS, MIN_CHUNK_SECONDS, WORKERS, ParallelExtractionCancelled, \
+    extract_parallel
+from model.preferences import COMPRESS_FORMAT_NATIVE, COMPRESS_FORMAT_FLAC, COMPRESS_FORMAT_EAC3, COMPRESS_FORMAT_AC3, \
+    MAX_EXTRACTION_WORKERS, MAX_EXTRACTION_CHUNKS
 
 logger = logging.getLogger('progress')
 
@@ -181,7 +184,7 @@ class Executor:
     def __init__(self, file, target_dir, mono_mix=True, decimate_audio=True, audio_format=COMPRESS_FORMAT_NATIVE,
                  audio_bitrate=1500, include_original=False, include_subtitles=False, bass_manage=False,
                  signal_model=None, decimate_fs=1000, bm_fs=80, display_name=None, duration_override_s=None,
-                 input_options=None):
+                 input_options=None, parallel_extraction=False, parallel_workers=WORKERS, parallel_chunks=CHUNKS):
         '''
         :param display_name: overrides the stem used to derive the default output filename. Required when file
         is not a plain filesystem path (e.g. a ffmpeg `concat:a|b` spec resolved from a BD disc rip) since
@@ -194,6 +197,9 @@ class Executor:
         '''
         self.file = file
         self.__input_options = dict(input_options or {})
+        self.__parallel_extraction = parallel_extraction
+        self.__parallel_workers = parallel_workers
+        self.__parallel_chunks = parallel_chunks
         self.__target_dir = target_dir
         self.__display_name = display_name
         self.__duration_override_s = duration_override_s
@@ -970,12 +976,47 @@ class Executor:
                                               progress_handler=self.progress_handler)
             QThreadPool.globalInstance().start(self.__extractor)
 
-    def run_sync(self, start_progress_bridge=True):
+    def __parallel_duration(self):
+        if (not 2 <= self.__parallel_workers <= MAX_EXTRACTION_WORKERS
+                or not self.__parallel_workers <= self.__parallel_chunks <= MAX_EXTRACTION_CHUNKS
+                or self.__is_remux or self.__input_options or self.__duration_override_s is not None
+                or not (0 <= self.__selected_audio_stream_idx < len(self.__audio_stream_data))
+                or self.__selected_video_stream_idx != -1 or self.start_time_ms or self.end_time_ms
+                or not self.mono_mix or not self.decimate_audio or self.__decimate_fs != 1000
+                or self.audio_format != COMPRESS_FORMAT_NATIVE):
+            return None
+        stream = self.__audio_stream_data[self.__selected_audio_stream_idx]
+        codec = stream.get('codec_name')
+        if (codec not in ('truehd', 'dts')
+                or (codec == 'dts' and not str(stream.get('profile')).startswith('DTS-HD MA'))
+                or stream.get('sample_fmt') not in ('s16', 's16p', 's32', 's32p')
+                or str(stream.get('sample_rate')) != '48000'
+                or stream.get('channel_layout') not in ('5.1', '5.1(side)', '7.1')):
+            return None
+        source = Path(self.file)
+        if source.suffix.lower() not in ('.mkv', '.mka') or not source.is_file():
+            return None
+        try:
+            start = float(stream['start_time'])
+            duration = stream.get('duration')
+            if duration is not None:
+                seconds = float(duration)
+            else:
+                hours, minutes, seconds = stream.get('tags', {})['DURATION'].split(':')
+                seconds = int(hours) * 3600 + int(minutes) * 60 + float(seconds)
+        except (KeyError, TypeError, ValueError):
+            return None
+        if not (0 <= start <= 0.002 and math.isfinite(seconds)
+                and self.__parallel_chunks * MIN_CHUNK_SECONDS <= seconds
+                and seconds * 48000 * 4 < 0xffffffff - 64 and ffmpeg_resampler() == 'soxr'):
+            return None
+        return seconds
+
+    def run_sync(self, start_progress_bridge=True, parallel_progress=None):
         '''
         Runs the built command synchronously, on the calling thread, with no
         Qt involved -- no QRunnable, no QThreadPool, no progress signal. For
-        headless/API callers; execute() (QThreadPool-backed) remains the GUI
-        path and is unaffected by this.
+        headless/API callers; execute() uses the same dispatcher via QThreadPool.
         :return: (stdout, stderr) bytes from the ffmpeg process.
         :raises: ffmpeg.Error, or FileNotFoundError if the binary is missing.
         '''
@@ -985,6 +1026,35 @@ class Executor:
             if start_progress_bridge and self.progress_handler is not None else None
         command = None
         try:
+            serial_note = b''
+            if self.__parallel_extraction:
+                if self.__cancel:
+                    raise ParallelExtractionCancelled()
+                duration = self.__parallel_duration()
+                serial_note = b'Using serial extraction: input or settings outside experimental scope.\n'
+                if duration is not None:
+                    emit_execution_event('parallel_extraction_started',
+                                         message=f'{self.__parallel_workers} workers, {self.__parallel_chunks} fixed chunks')
+                    try:
+                        progress = parallel_progress if parallel_progress is not None else (
+                            self.progress_handler if start_progress_bridge else None)
+                        out, err = extract_parallel(self.file, self.get_output_path(), self.mono_mix_spec, duration,
+                                                    lambda: self.__cancel, progress, workers=self.__parallel_workers,
+                                                    chunks=self.__parallel_chunks,
+                                                    audio_stream_index=self.__selected_audio_stream_idx)
+                    except ParallelExtractionCancelled:
+                        raise
+                    except Exception as error:
+                        if self.__cancel:
+                            raise ParallelExtractionCancelled() from error
+                        reason = f'Using serial extraction after parallel attempt: {error}'
+                        logger.warning(reason, exc_info=True)
+                        emit_execution_event('parallel_extraction_fallback', message=reason)
+                        serial_note = (reason + '\n').encode('utf-8')
+                    else:
+                        emit_execution_event('parallel_extraction_finished', message='Parallel extraction completed',
+                                             exit_code=0)
+                        return out, err
             try:
                 command = self.__ffmpeg_cmd if self.__is_remux else \
                     self.__ffmpeg_cmd.compile(overwrite_output=True)
@@ -1002,12 +1072,12 @@ class Executor:
                 emit_execution_event('command_finished', message='ffmpeg completed', command=command,
                                      stdout=(out or b'').decode('utf-8', errors='replace'),
                                      stderr=(err or b'').decode('utf-8', errors='replace'), exit_code=0)
-                return out, err
+                return out, serial_note + (err or b'') if serial_note else err
             out, err = self.__ffmpeg_cmd.run(overwrite_output=True, quiet=True)
             emit_execution_event('command_finished', message='ffmpeg completed', command=command,
                                  stdout=(out or b'').decode('utf-8', errors='replace'),
                                  stderr=(err or b'').decode('utf-8', errors='replace'), exit_code=0)
-            return out, err
+            return out, serial_note + (err or b'') if serial_note else err
         except ffmpeg.Error as error:
             if command is None:
                 raise
